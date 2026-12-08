@@ -659,9 +659,9 @@ type DialProxy struct {
 
 	// TLVs optionally specifies custom PROXY protocol v2 Type-Length-Value
 	// entries to attach to a freshly-built header. Ignored when
-	// ProxyProtocolVersion is 0, and when sendProxyHeader passes through an
-	// existing header from an already-PROXY-protocol-wrapped src connection
-	// (that header's own TLVs are relayed as-is, unmodified).
+	// ProxyProtocolVersion is 0, and when the src connection arrived with a
+	// PROXY header of its own, which is relayed as-is, its TLVs unmodified
+	// (see ProxyHeader).
 	TLVs []proxyproto.TLV
 
 	// NegotiateBackendFunc optionally specifies a function to negotiate the backend connection.
@@ -779,40 +779,12 @@ func (dp *DialProxy) sendProxyHeader(w io.Writer, src net.Conn) error {
 		return nil
 	}
 
-	var header *proxyproto.Header
-	if proxyConn, ok := src.(*proxyproto.Conn); ok {
-		header = proxyConn.ProxyHeader()
-	} else {
-
-		var srcAddr, dstAddr *net.TCPAddr
-		if a, ok := src.RemoteAddr().(*net.TCPAddr); ok {
-			srcAddr = a
-		}
-		if a, ok := src.LocalAddr().(*net.TCPAddr); ok {
-			dstAddr = a
-		}
-
-		transportProtocol := proxyproto.TCPv4
-		if srcAddr.IP.To4() == nil {
-			transportProtocol = proxyproto.TCPv6
-		}
-
-		header = &proxyproto.Header{
-			Version:           byte(dp.ProxyProtocolVersion),
-			Command:           proxyproto.PROXY,
-			TransportProtocol: transportProtocol,
-			SourceAddr:        srcAddr,
-			DestinationAddr:   dstAddr,
-		}
-
-		if len(dp.TLVs) > 0 {
-			if err := header.SetTLVs(dp.TLVs); err != nil {
-				return err
-			}
-		}
+	header, err := ProxyHeader(src, byte(dp.ProxyProtocolVersion), dp.TLVs)
+	if err != nil {
+		return err
 	}
 	// After the connection was created write the proxy headers first
-	_, err := header.WriteTo(w)
+	_, err = header.WriteTo(w)
 
 	return err
 }
