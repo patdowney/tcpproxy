@@ -61,6 +61,7 @@ import (
 	"log"
 	"math/rand"
 	"net"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -154,10 +155,11 @@ type NegotiateFunc func(gc net.Conn, cfg *config) (br *bufio.Reader, err error)
 
 type NegotiateBackendFunc func(src *Conn, dst net.Conn) error
 
-// equals is a trivial Matcher that implements string equality.
+// equals is a Matcher for a single host name. Host names are
+// case-insensitive.
 func equals(want string) Matcher {
 	return func(_ context.Context, got string) bool {
-		return want == got
+		return strings.EqualFold(want, got)
 	}
 }
 

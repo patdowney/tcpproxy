@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/textproto"
+	"strings"
 )
 
 // sniPeekBufferSize bounds how much of the client's plaintext negotiation
@@ -15,36 +16,77 @@ import (
 // clientHelloServerName in sni.go.
 const sniPeekBufferSize = 20 * 1024
 
-func greetSMTP(r *textproto.Reader, w *textproto.Writer, serverName string) (string, error) {
-	w.PrintfLine("220 %s Service ready", serverName)
-	l, e := r.ReadLine() // "EHLO <client-name>
-	if e != nil {
-		return "", e
-	}
+// maxSMTPPreTLSCommands bounds how many commands a client may send before
+// STARTTLS, so a connection can't be held open in the plaintext stage.
+const maxSMTPPreTLSCommands = 8
 
-	var clientName string
-	_, e = fmt.Sscanf(l, "EHLO %s", &clientName)
-	if e != nil {
-		// HELO, or anything else, can't lead to STARTTLS.
-		return "", fmt.Errorf("%w: expecting EHLO, got %s", ErrNoStartTLS, commandVerb(l))
-	}
-
-	return clientName, nil
-}
-
-func negotiateSMTPTLS(r *textproto.Reader, w *textproto.Writer, smtpServerName string) error {
-	w.PrintfLine("250-%s G'day!", smtpServerName)
-	w.PrintfLine("250 STARTTLS")
-	cmd, err := r.ReadLine() // "STARTTLS"
-	if err != nil {
+// negotiateSMTPTLS answers commands until the client asks for STARTTLS. As
+// RFC 3207 section 4 describes for a server that requires TLS, EHLO, NOOP and
+// QUIT are served, and anything else is refused with 530 rather than ending
+// the connection. Command verbs are case-insensitive (RFC 5321 section 2.4),
+// and trailing white space is tolerated (section 4.1.1).
+//
+// A client that was refused something and then goes away without upgrading
+// fails with ErrNoStartTLS, as one that quits does.
+func negotiateSMTPTLS(r *textproto.Reader, w *textproto.Writer, serverName string) error {
+	if err := w.PrintfLine("220 %s Service ready", serverName); err != nil {
 		return err
 	}
-	if cmd != "STARTTLS" {
-		return fmt.Errorf("%w: expecting STARTTLS, got %s", ErrNoStartTLS, commandVerb(cmd))
-	}
 
-	w.PrintfLine("220 Go ahead")
-	return nil
+	greeted := false // the client has sent a valid EHLO
+	refused := ""    // verb of the last command refused
+
+	for range maxSMTPPreTLSCommands {
+		line, err := r.ReadLine()
+		if err != nil {
+			if refused != "" {
+				return fmt.Errorf("%w: refused %s, then: %w", ErrNoStartTLS, refused, err)
+			}
+			return err
+		}
+
+		verb, arg, _ := strings.Cut(strings.TrimRight(line, " \t"), " ")
+		arg = strings.TrimSpace(arg)
+
+		var reply []string
+		switch strings.ToUpper(verb) {
+		case "EHLO":
+			if arg == "" {
+				refused = commandVerb(line)
+				reply = []string{"501 5.5.4 EHLO requires a domain"}
+				break
+			}
+			greeted = true
+			reply = []string{"250-" + serverName + " G'day!", "250 STARTTLS"}
+		case "STARTTLS":
+			switch {
+			case arg != "":
+				refused = commandVerb(line)
+				reply = []string{"501 5.5.4 STARTTLS takes no parameters"}
+			case !greeted:
+				refused = commandVerb(line)
+				reply = []string{"503 5.5.1 Send EHLO first"}
+			default:
+				return w.PrintfLine("220 Go ahead")
+			}
+		case "NOOP":
+			reply = []string{"250 2.0.0 OK"}
+		case "QUIT":
+			_ = w.PrintfLine("221 2.0.0 %s closing connection", serverName)
+			return fmt.Errorf("%w: client quit", ErrNoStartTLS)
+		default:
+			refused = commandVerb(line)
+			reply = []string{"530 5.7.0 Must issue a STARTTLS command first"}
+		}
+
+		for _, l := range reply {
+			// Not Printf-style: serverName is not a format string.
+			if err := w.PrintfLine("%s", l); err != nil {
+				return err
+			}
+		}
+	}
+	return fmt.Errorf("%w: no STARTTLS after %d commands", ErrNoStartTLS, maxSMTPPreTLSCommands)
 }
 
 func negotiateSMTPStartTLS(serverName string) NegotiateFunc {
@@ -61,14 +103,10 @@ func negotiateSMTPStartTLS(serverName string) NegotiateFunc {
 		r := textproto.NewReader(br)
 		w := textproto.NewWriter(bufio.NewWriter(c))
 
-		_, err := greetSMTP(r, w, serverName)
-		if err == nil {
-			err = negotiateSMTPTLS(r, w, serverName)
+		if err := negotiateSMTPTLS(r, w, serverName); err != nil {
+			c.Close()
+			return nil, err
 		}
-		if err == nil {
-			return br, nil
-		}
-		c.Close()
-		return nil, err
+		return br, nil
 	}
 }

@@ -166,3 +166,24 @@ func TestIMAPStartTLSCommandLimit(t *testing.T) {
 		t.Fatalf("negotiation after %d commands without STARTTLS: got %v, want %v", maxIMAPPreTLSCommands, err, ErrNoStartTLS)
 	}
 }
+
+func TestIMAPStartTLSCommandForms(t *testing.T) {
+	for _, command := range []string{"A001 starttls", "a001 StartTLS", "A001 STARTTLS ", "A001 STARTTLS\t"} {
+		t.Run(command, func(t *testing.T) {
+			client, server := net.Pipe()
+			defer client.Close()
+
+			go func() {
+				c := &imapClient{t: t, conn: client, r: bufio.NewReader(client)}
+				_, _ = c.r.ReadString('\n') // greeting
+				c.send(command)
+				_, _ = c.r.ReadString('\n')
+				client.Close()
+			}()
+
+			if _, err := negotiateIMAPStartTLS()(server, &config{}); err != nil {
+				t.Fatalf("negotiation failed: %v", err)
+			}
+		})
+	}
+}

@@ -8,9 +8,10 @@ import (
 	"strings"
 )
 
-// ErrNoStartTLS is returned by a STARTTLS negotiation when the client goes
-// on without asking for TLS: it sent a mail or IMAP command, said HELO
-// rather than EHLO, or logged out. Such a client wants to talk in plaintext.
+// ErrNoStartTLS is returned by a STARTTLS negotiation when the client gives
+// up without asking for TLS: it quit or logged out, left after a command that
+// needs TLS was refused, or sent too many commands. Such a client wants to
+// talk in plaintext.
 var ErrNoStartTLS = errors.New("client did not start TLS")
 
 // RejectReason says why the proxy closed an accepted connection without
@@ -23,8 +24,8 @@ const (
 	// RejectHandshakeTimeout: negotiation or routing took longer than
 	// HandshakeTimeout.
 	RejectHandshakeTimeout RejectReason = "handshake_timeout"
-	// RejectNoStartTLS: the client of a STARTTLS listener carried on
-	// without asking for TLS (see ErrNoStartTLS).
+	// RejectNoStartTLS: the client of a STARTTLS listener never asked for
+	// TLS (see ErrNoStartTLS).
 	RejectNoStartTLS RejectReason = "no_starttls"
 	// RejectNegotiationFailed: the STARTTLS negotiation failed some other
 	// way, such as the client disconnecting or sending a malformed line.
