@@ -37,7 +37,7 @@ func negotiateIMAPTLS(r *textproto.Reader, w *textproto.Writer) error {
 		}
 		cmd, _, _ := strings.Cut(rest, " ")
 
-		switch strings.ToUpper(cmd) {
+		switch strings.ToUpper(strings.TrimRight(cmd, "\t")) {
 		case "STARTTLS":
 			return w.PrintfLine("%s OK Begin TLS negotiation now", tag)
 		case "CAPABILITY":

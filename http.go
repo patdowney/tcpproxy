@@ -99,22 +99,26 @@ func httpHostHeader(br *bufio.Reader) string {
 }
 
 var (
-	lfHostColon = []byte("\nHost:")
-	lfhostColon = []byte("\nhost:")
-	crlf        = []byte("\r\n")
-	lf          = []byte("\n")
-	crlfcrlf    = []byte("\r\n\r\n")
-	lflf        = []byte("\n\n")
+	hostColon = []byte("Host:")
+	crlf      = []byte("\r\n")
+	lf        = []byte("\n")
+	crlfcrlf  = []byte("\r\n\r\n")
+	lflf      = []byte("\n\n")
 )
 
 func httpHostHeaderFromBytes(b []byte) string {
-	if _, after, ok := bytes.Cut(b, lfHostColon); ok {
-		return string(bytes.TrimSpace(untilEOL(after)))
+	// Header names are case-insensitive. The first line is the request
+	// line, so look for the name after each newline.
+	for {
+		_, after, ok := bytes.Cut(b, lf)
+		if !ok {
+			return ""
+		}
+		if len(after) >= len(hostColon) && bytes.EqualFold(after[:len(hostColon)], hostColon) {
+			return string(bytes.TrimSpace(untilEOL(after[len(hostColon):])))
+		}
+		b = after
 	}
-	if _, after, ok := bytes.Cut(b, lfhostColon); ok {
-		return string(bytes.TrimSpace(untilEOL(after)))
-	}
-	return ""
 }
 
 // untilEOL returns v, truncated before the first '\n' byte, if any.

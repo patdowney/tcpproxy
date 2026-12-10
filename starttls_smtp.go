@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/textproto"
+	"strings"
 )
 
 // sniPeekBufferSize bounds how much of the client's plaintext negotiation
@@ -22,14 +23,14 @@ func greetSMTP(r *textproto.Reader, w *textproto.Writer, serverName string) (str
 		return "", e
 	}
 
-	var clientName string
-	_, e = fmt.Sscanf(l, "EHLO %s", &clientName)
-	if e != nil {
+	// Command verbs are case-insensitive (RFC 5321 section 2.4).
+	fields := strings.Fields(l)
+	if len(fields) < 2 || !strings.EqualFold(fields[0], "EHLO") {
 		// HELO, or anything else, can't lead to STARTTLS.
 		return "", fmt.Errorf("%w: expecting EHLO, got %s", ErrNoStartTLS, commandVerb(l))
 	}
 
-	return clientName, nil
+	return fields[1], nil
 }
 
 func negotiateSMTPTLS(r *textproto.Reader, w *textproto.Writer, smtpServerName string) error {
@@ -39,7 +40,8 @@ func negotiateSMTPTLS(r *textproto.Reader, w *textproto.Writer, smtpServerName s
 	if err != nil {
 		return err
 	}
-	if cmd != "STARTTLS" {
+	// Trailing white space is tolerated, as RFC 5321 section 4.1.1 asks.
+	if !strings.EqualFold(strings.TrimRight(cmd, " \t"), "STARTTLS") {
 		return fmt.Errorf("%w: expecting STARTTLS, got %s", ErrNoStartTLS, commandVerb(cmd))
 	}
 
